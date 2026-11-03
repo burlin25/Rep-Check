@@ -8,7 +8,7 @@ The mobile-first interface pairs a dark theme with coral accents and five simple
 
 ## Screenshots
 
-These screenshots show the latest local development preview. The source currently on GitHub may reflect an earlier build. Screens were captured with an isolated preview account; no private account data or fabricated community activity is shown.
+These screenshots show the current development preview. Screens were captured with an isolated preview account; no private account data or fabricated community activity is shown.
 
 ### Join the community
 

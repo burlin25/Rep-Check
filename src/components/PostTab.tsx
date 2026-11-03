@@ -1,207 +1,52 @@
-import React, { useState, useRef } from 'react';
-import { Camera, Image as ImageIcon, Dumbbell, Sparkles, Check, UploadCloud, X } from 'lucide-react';
-import { WorkoutPost, UserProfile } from '../types';
+import { useRef, useState } from 'react';
+import type { ChangeEvent, FormEvent } from 'react';
+import { ArrowLeft, ImagePlus, LoaderCircle, X } from 'lucide-react';
+import type { SocialUser, PostInput } from '../socialTypes';
+import { getLocalDateKey } from '../lib/date';
+import Avatar from './Avatar';
 
-interface PostTabProps {
-  currentUser: UserProfile;
-  onPostCreated: (newPost: WorkoutPost) => void;
-  setActiveTab: (tab: 'feed' | 'chats' | 'post' | 'streaks' | 'profile') => void;
-}
-
-export default function PostTab({ currentUser, onPostCreated, setActiveTab }: PostTabProps) {
+export default function PostTab({ currentUser, onPost, onCancel }: { currentUser: SocialUser; onPost: (input: PostInput) => Promise<void>; onCancel: () => void }) {
   const [exercise, setExercise] = useState('');
-  const [caption, setCaption] = useState('');
-  const [uploadedPhotoBase64, setUploadedPhotoBase64] = useState<string | null>(null);
+  const [notes, setNotes] = useState('');
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [optimizing, setOptimizing] = useState(false);
   const [error, setError] = useState('');
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  // Convert uploaded image to Base64 preview
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      setUploadedPhotoBase64(reader.result as string);
-      setError('');
-    };
-    reader.readAsDataURL(file);
+  const readDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
+    const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(new Error('That image could not be read.')); reader.readAsDataURL(blob);
+  });
+  const optimize = async (file: File) => {
+    const url = URL.createObjectURL(file);
+    try {
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => { const item = new Image(); item.onload = () => resolve(item); item.onerror = () => reject(new Error('That image could not be opened.')); item.src = url; });
+      const scale = Math.min(1, 1440 / Math.max(image.naturalWidth, image.naturalHeight));
+      const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext('2d'); if (!context) throw new Error('Image processing is unavailable in this browser.');
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.8));
+      if (!blob) throw new Error('Could not prepare that image.');
+      const result = await readDataUrl(blob);
+      if (result.length > 2_800_000) throw new Error('Choose a smaller photo. This image is still too large to share.');
+      return result;
+    } finally { URL.revokeObjectURL(url); }
   };
-
-  const handleClearPhoto = () => {
-    setUploadedPhotoBase64(null);
-    if (fileInputRef.current) fileInputRef.current.value = '';
+  const choosePhoto = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]; if (!file) return;
+    if (!file.type.match(/^image\/(jpeg|png|webp)$/)) { setError('Choose a JPEG, PNG, or WebP image.'); return; }
+    if (file.size > 12 * 1024 * 1024) { setError('Choose an image under 12 MB.'); return; }
+    setOptimizing(true); setError('');
+    try { setPhoto(await optimize(file)); } catch (err) { setError(err instanceof Error ? err.message : 'Could not prepare that image.'); } finally { setOptimizing(false); }
   };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-
-    // Photo requirement: must have base64 uploaded photo
-    if (!uploadedPhotoBase64) {
-      setError('Please upload a gym photo to verify your session! 📸');
-      return;
-    }
-
-    // Exercise focus: mandatory
-    if (!exercise.trim()) {
-      setError('Please specify the exercise or muscle focus! 🏋️‍♂️');
-      return;
-    }
-
-    const newPost: WorkoutPost = {
-      id: `p-custom-${Date.now()}`,
-      buddyId: currentUser.id,
-      buddyName: currentUser.name,
-      buddyHandle: currentUser.handle,
-      buddyAvatarColor: currentUser.avatarColor,
-      exercise: exercise.trim(),
-      notes: caption.trim() || undefined, // Optional caption!
-      timestamp: new Date().toISOString(),
-      location: '',
-      fistBumps: 0,
-      hasFistBumped: false,
-      comments: [],
-      postType: 'workout',
-      isRestDay: false,
-      dualImageFront: uploadedPhotoBase64, // base64 photo
-    };
-
-    onPostCreated(newPost);
-    
-    // Reset fields
-    setExercise('');
-    setCaption('');
-    setUploadedPhotoBase64(null);
-
-    // Redirect to the Feed Tab
-    setActiveTab('feed');
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!photo) { setError('Add a workout photo before sharing.'); return; }
+    if (!exercise.trim()) { setError('Add the workout or muscle group you trained.'); return; }
+    setBusy(true); setError('');
+    try { await onPost({ exercise: exercise.trim(), notes: notes.trim(), photo, date: getLocalDateKey() }); setExercise(''); setNotes(''); setPhoto(null); }
+    catch (err) { setError(err instanceof Error ? err.message : 'Could not share your workout.'); }
+    finally { setBusy(false); }
   };
-
-  return (
-    <div className="flex-1 flex flex-col overflow-y-auto no-scrollbar bg-zinc-950 select-none text-zinc-100 font-sans p-5 space-y-5">
-      {/* Header */}
-      <div className="text-left space-y-1 bg-zinc-900/80 p-4 rounded-2xl border-2 border-zinc-800">
-        <div className="flex items-center gap-2">
-          <span className="text-[9px] font-mono font-black uppercase text-red-500 tracking-widest bg-red-600/15 px-2 py-0.5 rounded border border-red-600/30">VERIFIED LOG</span>
-        </div>
-        <h2 className="text-2xl font-black tracking-tight text-white font-display uppercase">PUBLISH SESSION</h2>
-        <p className="text-xs text-zinc-400 font-medium">Capture a photo at the gym to verify your daily consistency.</p>
-      </div>
-
-      {error && (
-        <div className="p-3 bg-rose-600/15 border-2 border-rose-600/30 rounded-2xl text-xs text-rose-400 font-black text-center">
-          ⚠️ {error}
-        </div>
-      )}
-
-      <form onSubmit={handleSubmit} className="space-y-5">
-        {/* PHOTO REQUIREMENT BOX */}
-        <div className="space-y-2 text-left">
-          <label className="block text-xs font-black text-white uppercase tracking-wider ml-1">
-            Workout Photo <span className="text-red-500">*Required Camera Proof</span>
-          </label>
-          
-          {/* Upload Zone */}
-          <div 
-            onClick={() => !uploadedPhotoBase64 && fileInputRef.current?.click()}
-            className={`relative min-h-[220px] border-2 border-dashed rounded-3xl flex flex-col items-center justify-center gap-3 p-4 transition ${
-              uploadedPhotoBase64 
-                ? 'border-emerald-500/60 bg-emerald-500/10' 
-                : 'border-zinc-800 hover:border-red-600/60 bg-zinc-900/80 cursor-pointer shadow-md'
-            }`}
-          >
-            <input 
-              type="file" 
-              ref={fileInputRef} 
-              onChange={handlePhotoUpload} 
-              accept="image/*" 
-              className="hidden" 
-            />
-            
-            {uploadedPhotoBase64 ? (
-              <div className="relative w-full min-h-[200px] rounded-2xl overflow-hidden group border-2 border-zinc-700">
-                <img src={uploadedPhotoBase64} alt="Preview" className="w-full h-56 object-cover" />
-                <div className="absolute top-2.5 right-2.5 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      fileInputRef.current?.click();
-                    }}
-                    className="text-[10px] text-white font-black uppercase bg-zinc-950/90 hover:bg-zinc-900 px-3 py-1.5 rounded-xl backdrop-blur-xs transition border border-zinc-700 shadow-sm"
-                  >
-                    Change Photo
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleClearPhoto();
-                    }}
-                    className="p-2 text-white bg-rose-600/90 hover:bg-rose-600 rounded-xl backdrop-blur-xs transition shadow-sm"
-                  >
-                    <X className="w-3.5 h-3.5 stroke-[2.5]" />
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="text-center py-6 space-y-3.5">
-                <div className="w-14 h-14 rounded-2xl bg-red-600/15 flex items-center justify-center text-red-500 mx-auto shadow-md border-2 border-red-600/30">
-                  <UploadCloud className="w-7 h-7 stroke-[2.5]" />
-                </div>
-                <div className="leading-normal">
-                  <span className="block text-xs font-black text-white uppercase tracking-wider">Upload Camera Photo</span>
-                  <span className="text-[10px] text-zinc-400 font-medium">Select photo from camera roll to verify reps</span>
-                </div>
-                <span className="inline-block text-[9px] font-black bg-red-600/15 border border-red-600/30 text-red-400 px-3 py-1 rounded-xl uppercase tracking-widest font-mono">
-                  CAMERA PROOF REQUIRED
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* FOCUS / EXERCISE (MANDATORY) */}
-        <div className="space-y-1 text-left">
-          <label className="block text-xs font-black text-white uppercase tracking-wider ml-1">
-            Exercise or Muscle Focus <span className="text-red-500">*Required</span>
-          </label>
-          <input
-            type="text"
-            placeholder="e.g. Legs squat 225lbs, Heavy Bench Day, 5K Outdoor Run ⚡"
-            value={exercise}
-            onChange={(e) => setExercise(e.target.value)}
-            className="w-full bg-zinc-900 border-2 border-zinc-800 focus:border-red-600 rounded-2xl py-3.5 px-4 outline-none font-bold text-white placeholder-zinc-500 transition text-sm shadow-sm"
-            required
-          />
-        </div>
-
-        {/* CAPTION (OPTIONAL) */}
-        <div className="space-y-1 text-left">
-          <div className="flex justify-between items-center px-1">
-            <label className="block text-xs font-black text-white uppercase tracking-wider">
-              Caption <span className="text-zinc-500 font-bold">(Optional)</span>
-            </label>
-            <span className="text-[10px] text-zinc-500 font-mono font-bold">{caption.length}/140</span>
-          </div>
-          <textarea
-            rows={3}
-            placeholder="How did it feel? (e.g. Grinded out a solid new PR or simple recovery session today!)"
-            value={caption}
-            onChange={(e) => setCaption(e.target.value.slice(0, 140))}
-            className="w-full bg-zinc-900 border-2 border-zinc-800 focus:border-red-600 rounded-2xl py-3 px-4 outline-none text-white placeholder-zinc-500 resize-none transition text-sm font-semibold shadow-sm"
-          />
-        </div>
-
-        {/* PUBLISH BUTTON */}
-        <button
-          type="submit"
-          className="w-full bg-red-600 hover:bg-red-700 text-white font-black py-4 rounded-2xl uppercase tracking-wider text-xs shadow-lg shadow-red-600/25 border-2 border-red-500/30 bubble-hover cursor-pointer"
-        >
-          Publish Gym Log 🚀
-        </button>
-      </form>
-    </div>
-  );
+  return <div className="view-stack composer-view"><button className="text-link inline-flex items-center gap-2" onClick={onCancel}><ArrowLeft size={18} />Back to feed</button><div className="view-heading"><div><p className="eyebrow">SHARE THE WORK</p><h1>New workout<span className="accent">.</span></h1></div></div><form className="panel form-panel" onSubmit={submit}><div className="composer-author"><Avatar user={currentUser} /><div><strong>{currentUser.name}</strong><span className="muted">{currentUser.handle}</span></div></div><label className="field-label" htmlFor="post-exercise">What did you train?</label><input id="post-exercise" className="field" maxLength={100} value={exercise} onChange={event => setExercise(event.target.value)} placeholder="Push day, deadlifts, 5K…" required /><div className="chip-row">{['Push day', 'Pull day', 'Legs', 'Full body', 'Cardio'].map(chip => <button type="button" key={chip} onClick={() => setExercise(chip)}>{chip}</button>)}</div><label className="field-label mt-5" htmlFor="post-notes">Caption <span className="muted">(optional)</span></label><textarea id="post-notes" className="field min-h-28 resize-none" maxLength={500} value={notes} onChange={event => setNotes(event.target.value)} placeholder="How did the session feel?" /><div className="field-label mt-5">Workout photo</div><input ref={inputRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" onChange={choosePhoto} /><div className={'photo-picker ' + (photo ? 'has-photo' : '')}>{optimizing ? <div className="photo-placeholder"><LoaderCircle className="animate-spin" size={28} /><strong>Preparing your photo…</strong></div> : photo ? <div className="photo-preview"><img src={photo} alt="Workout preview" /><button type="button" onClick={() => { setPhoto(null); if (inputRef.current) inputRef.current.value = ''; }} aria-label="Remove photo"><X size={18} /></button></div> : <button type="button" className="photo-placeholder" onClick={() => inputRef.current?.click()}><ImagePlus size={30} /><strong>Add a workout photo</strong><span>JPEG, PNG, or WebP · resized before upload</span></button>}</div>{error && <p className="error-message mt-4" role="alert">{error}</p>}<div className="share-note"><span>Public on RepCheck</span><span className="muted">Anyone in the community can see this post.</span></div><button className="button-primary mt-5 w-full" type="submit" disabled={busy || optimizing || !photo}>{busy ? <LoaderCircle className="animate-spin" size={17} /> : <ImagePlus size={17} />}{busy ? 'Sharing…' : 'Share workout'}</button></form></div>;
 }

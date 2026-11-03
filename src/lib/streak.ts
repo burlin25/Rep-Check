@@ -1,3 +1,5 @@
+import { getLocalDateKey, parseLocalDateKey } from './date';
+
 /**
  * Calculates the current active gym streak based on logged workout dates.
  * 
@@ -12,8 +14,8 @@ export function calculateStreak(dates: string[]): number {
   // Sort dates in ascending order
   const sorted = [...dates]
     .map(d => d.trim())
-    .filter(Boolean)
-    .sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+    .filter((date) => parseLocalDateKey(date) !== null)
+    .sort((a, b) => parseLocalDateKey(a)!.getTime() - parseLocalDateKey(b)!.getTime());
   
   if (sorted.length === 0) return 0;
 
@@ -31,8 +33,8 @@ export function calculateStreak(dates: string[]): number {
   
   // Build streak count by looking at gaps between workouts
   for (let i = 1; i < uniqueDates.length; i++) {
-    const d1 = new Date(uniqueDates[i - 1]);
-    const d2 = new Date(uniqueDates[i]);
+    const d1 = parseLocalDateKey(uniqueDates[i - 1])!;
+    const d2 = parseLocalDateKey(uniqueDates[i])!;
     
     const diffTime = d2.getTime() - d1.getTime();
     const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
@@ -48,11 +50,11 @@ export function calculateStreak(dates: string[]): number {
   }
   
   // Finally, verify if the streak is currently broken relative to "today"
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalDateKey();
   const lastWorkoutStr = uniqueDates[uniqueDates.length - 1];
   
-  const lastWorkoutDate = new Date(lastWorkoutStr);
-  const todayDate = new Date(todayStr);
+  const lastWorkoutDate = parseLocalDateKey(lastWorkoutStr)!;
+  const todayDate = parseLocalDateKey(todayStr)!;
   
   const diffTimeFromToday = todayDate.getTime() - lastWorkoutDate.getTime();
   const diffDaysFromToday = Math.round(diffTimeFromToday / (1000 * 60 * 60 * 24));

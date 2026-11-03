@@ -41,7 +41,6 @@ export function getSavedAccounts(): UserProfile[] {
 export function saveAccounts(accounts: UserProfile[]) {
   try {
     localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
-    localStorage.setItem('repcheck_all_accounts', JSON.stringify(accounts)); // Legacy mirror fallback
   } catch (e) {
     console.error('Failed saving accounts:', e);
   }
@@ -63,10 +62,8 @@ export function saveCurrentUser(user: UserProfile | null) {
   try {
     if (user) {
       localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
-      localStorage.setItem('repcheck_current_user', JSON.stringify(user));
     } else {
       localStorage.removeItem(CURRENT_USER_KEY);
-      localStorage.removeItem('repcheck_current_user');
     }
   } catch (e) {
     console.error('Failed saving current user:', e);
@@ -92,7 +89,6 @@ export function loadUserData<T>(userId: string, itemKey: string, fallback: T): T
 export function saveUserData<T>(userId: string, itemKey: string, data: T) {
   try {
     localStorage.setItem(`repcheck_${itemKey}_${userId}`, JSON.stringify(data));
-    localStorage.setItem(`gymsocial_${itemKey}_${userId}`, JSON.stringify(data)); // Legacy mirror
   } catch (e) {
     console.error(`Failed saving ${itemKey} for user ${userId}:`, e);
   }

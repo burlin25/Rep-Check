@@ -20,19 +20,34 @@ app.use((_req, res, next) => {
 app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
 
 const aiBuckets = new Map<string, { count: number; reset: number }>();
+const AI_REQUESTS_PER_IP_PER_WINDOW = 10;
+const AI_REQUESTS_PER_DAY = 100;
+const AI_WINDOW_MS = 15 * 60 * 1000;
+let aiDailyBudget = { day: new Date().toISOString().slice(0, 10), count: 0 };
+
 function aiRateLimit(req: express.Request, res: express.Response, next: express.NextFunction) {
   const now = Date.now();
   const key = req.ip || req.socket.remoteAddress || 'unknown';
   if (aiBuckets.size > 1000) for (const [ip, bucket] of aiBuckets) if (bucket.reset <= now) aiBuckets.delete(ip);
   let bucket = aiBuckets.get(key);
   if (!bucket || bucket.reset <= now) {
-    bucket = { count: 0, reset: now + 15 * 60 * 1000 };
+    bucket = { count: 0, reset: now + AI_WINDOW_MS };
     aiBuckets.set(key, bucket);
   }
-  if (++bucket.count > 30) {
+  if (bucket.count >= AI_REQUESTS_PER_IP_PER_WINDOW) {
     res.setHeader('Retry-After', String(Math.ceil((bucket.reset - now) / 1000)));
     return res.status(429).json({ error: 'Too many caption requests. Please try again later.' });
   }
+
+  const today = new Date(now).toISOString().slice(0, 10);
+  if (aiDailyBudget.day !== today) aiDailyBudget = { day: today, count: 0 };
+  if (aiDailyBudget.count >= AI_REQUESTS_PER_DAY) {
+    res.setHeader('Retry-After', '86400');
+    return res.status(429).json({ error: 'The AI caption daily limit has been reached. Please try again tomorrow.' });
+  }
+
+  bucket.count += 1;
+  aiDailyBudget.count += 1;
   next();
 }
 
@@ -68,7 +83,12 @@ app.post("/api/gemini/caption", aiRateLimit, async (req, res) => {
     const weight = stringValue(payload.weight, 20);
     const reps = stringValue(payload.reps, 20);
     const sets = stringValue(payload.sets, 20);
-    const milestones = Array.isArray(payload.milestones) ? payload.milestones.filter((value: unknown): value is string => typeof value === 'string').slice(0, 8) : [];
+    const milestones = Array.isArray(payload.milestones)
+      ? payload.milestones
+          .filter((value: unknown): value is string => typeof value === 'string')
+          .slice(0, 8)
+          .map((value: string) => value.trim().slice(0, 120))
+      : [];
     
     // Construct rich context for the funny caption
     const milestoneStr = milestones && milestones.length > 0 
@@ -89,6 +109,7 @@ The tone must be pure elite gym bro satire (references to pre-workout, creatine 
       contents: prompt,
       config: {
         temperature: 0.85,
+        maxOutputTokens: 80,
       }
     });
 
